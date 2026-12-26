@@ -2894,7 +2894,7 @@ where
     let by_node =
         |id: &I::NodeId| -> Option<WorldRect> { graph.node_index(id).and_then(node_rect) };
     let by_anchor =
-        |id: &I::AnchorId| -> Option<WorldRect> { graph.anchor_index(id).and_then(&anchor_rect) };
+        |id: &I::AnchorId| -> Option<WorldRect> { graph.anchor_index(id).and_then(anchor_rect) };
     // An edge's frame target is the union of its two endpoint nodes' bounds and
     // every anchor it wraps (seeing a connection means seeing where it runs);
     // either endpoint failing to resolve skips the whole edge.

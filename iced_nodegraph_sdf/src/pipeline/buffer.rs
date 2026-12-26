@@ -84,7 +84,7 @@ impl<T: ShaderSize> Buffer<T> {
             usage,
             generation: 0,
             written_bytes: 0,
-            max_bytes: u64::from(device.limits().max_storage_buffer_binding_size) & !3,
+            max_bytes: device.limits().max_storage_buffer_binding_size & !3,
             dropped_items: 0,
         }
     }
@@ -115,7 +115,7 @@ impl<T: ShaderSize> Buffer<T> {
     /// (rounded down to a 4-byte multiple) divided by the item size.
     #[cfg(test)]
     pub fn capacity_items(&self) -> usize {
-        (self.max_bytes / T::SHADER_SIZE.get()) as usize
+        (self.max_bytes / T::SHADER_SIZE) as usize
     }
 
     /// Items never uploaded because the binding was full: the device's

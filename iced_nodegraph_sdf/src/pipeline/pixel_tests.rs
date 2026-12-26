@@ -196,9 +196,9 @@ impl TestRenderer {
         // "sdf_shade") without validation layers, so external profilers
         // (Nsight GPU Trace, RenderDoc) can attribute GPU time per pass.
         let instance = Instance::new(
-            &InstanceDescriptor {
+            InstanceDescriptor {
                 backends: Backends::all(),
-                ..Default::default()
+                ..InstanceDescriptor::new_without_display_handle()
             }
             .with_env(),
         );
@@ -206,6 +206,7 @@ impl TestRenderer {
             power_preference: PowerPreference::LowPower,
             compatible_surface: None,
             force_fallback_adapter: false,
+            apply_limit_buckets: false,
         }))
         .expect("No GPU adapter found");
 
@@ -239,17 +240,23 @@ impl TestRenderer {
 
         let render_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
             label: None,
-            bind_group_layouts: &[&render_group0_layout],
+            bind_group_layouts: &[Some(&render_group0_layout)],
             ..Default::default()
         });
         let compute_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
             label: None,
-            bind_group_layouts: &[&compute_group0_layout, &compute_scatter_group1_layout],
+            bind_group_layouts: &[
+                Some(&compute_group0_layout),
+                Some(&compute_scatter_group1_layout),
+            ],
             ..Default::default()
         });
         let sort_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
             label: None,
-            bind_group_layouts: &[&compute_group0_layout, &compute_sort_group1_layout],
+            bind_group_layouts: &[
+                Some(&compute_group0_layout),
+                Some(&compute_sort_group1_layout),
+            ],
             ..Default::default()
         });
 
@@ -282,7 +289,7 @@ impl TestRenderer {
                 })],
                 compilation_options: PipelineCompilationOptions::default(),
             }),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
         let compute = |entry: &str, layout: &PipelineLayout| {
@@ -291,7 +298,7 @@ impl TestRenderer {
                 layout: Some(layout),
                 module: &shader,
                 entry_point: Some(entry),
-                compilation_options: PipelineCompilationOptions::default(),
+                compilation_options: crate::shared::compute_options(&device, entry),
                 cache: None,
             })
         };
@@ -513,6 +520,7 @@ impl TestRenderer {
             format: TextureFormat::Rgba8Unorm,
             usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let view = texture.create_view(&TextureViewDescriptor::default());
 
@@ -555,6 +563,7 @@ impl TestRenderer {
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
                 occlusion_query_set: None,
+                multiview_mask: None,
             });
             pass.set_pipeline(&self.render_pipeline);
             pass.set_bind_group(0, &render_bg, &[]);
@@ -587,11 +596,11 @@ impl TestRenderer {
         slice.map_async(wgpu::MapMode::Read, |_| {});
         self.device
             .poll(wgpu::PollType::Wait {
-                submission_index: Some(sub_idx),
+                submission_index: sub_idx,
                 timeout: Some(std::time::Duration::from_secs(5)),
             })
             .unwrap();
-        let data = slice.get_mapped_range();
+        let data = slice.get_mapped_range().unwrap();
         let mut pixels = vec![[0u8; 4]; (width * height) as usize];
         for y in 0..height {
             let src_offset = (y * padded_row) as usize;
@@ -774,6 +783,7 @@ impl TestRenderer {
             format: TextureFormat::Rgba8Unorm,
             usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let view = texture.create_view(&TextureViewDescriptor::default());
 
@@ -836,6 +846,7 @@ impl TestRenderer {
                     end_of_pass_write_index: Some(3),
                 }),
                 occlusion_query_set: None,
+                multiview_mask: None,
             });
             pass.set_pipeline(&self.render_pipeline);
             pass.set_bind_group(0, &render_bg, &[]);
@@ -849,11 +860,11 @@ impl TestRenderer {
         slice.map_async(MapMode::Read, |_| {});
         self.device
             .poll(PollType::Wait {
-                submission_index: Some(idx),
+                submission_index: idx,
                 timeout: Some(std::time::Duration::from_secs(5)),
             })
             .unwrap();
-        let data = slice.get_mapped_range();
+        let data = slice.get_mapped_range().unwrap();
         let mut t = [0u64; 4];
         for (k, slot) in t.iter_mut().enumerate() {
             *slot = u64::from_le_bytes(data[k * 8..k * 8 + 8].try_into().unwrap());
@@ -1103,6 +1114,7 @@ impl TestRenderer {
             format: TextureFormat::Rgba8Unorm,
             usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let view = texture.create_view(&TextureViewDescriptor::default());
 
@@ -1198,6 +1210,7 @@ impl TestRenderer {
                     }
                 }),
                 occlusion_query_set: None,
+                multiview_mask: None,
             });
             pass.set_pipeline(&self.render_pipeline);
             pass.set_bind_group(0, &render_bg, &[]);
@@ -1258,11 +1271,11 @@ impl TestRenderer {
         slice.map_async(MapMode::Read, |_| {});
         self.device
             .poll(PollType::Wait {
-                submission_index: Some(idx),
+                submission_index: idx,
                 timeout: Some(std::time::Duration::from_secs(10)),
             })
             .unwrap();
-        let data = slice.get_mapped_range();
+        let data = slice.get_mapped_range().unwrap();
         let mut t = [0u64; 6];
         for (k, slot) in t.iter_mut().enumerate() {
             *slot = u64::from_le_bytes(data[k * 8..k * 8 + 8].try_into().unwrap());
@@ -1279,7 +1292,7 @@ impl TestRenderer {
             })
             .unwrap();
         let (coarse_demand_max, coarse_demand_sum) = {
-            let d = coarse_rb.slice(..).get_mapped_range();
+            let d = coarse_rb.slice(..).get_mapped_range().unwrap();
             let mut max = 0u32;
             let mut sum = 0u64;
             for c in d.as_chunks::<4>().0 {
@@ -1293,7 +1306,7 @@ impl TestRenderer {
         // `fine_counts` packs the live slot count in its low 16 bits and the
         // dropped-candidate count in its high 16 bits (`FINE_COUNT_MASK`).
         let (fine_slot_sum, fine_slot_max, fine_live_tiles, fine_evicted_tiles) = {
-            let d = fine_rb.slice(..).get_mapped_range();
+            let d = fine_rb.slice(..).get_mapped_range().unwrap();
             let mut sum = 0u64;
             let mut max = 0u32;
             let mut live = 0u32;
@@ -1535,6 +1548,7 @@ impl TestRenderer {
             format: TextureFormat::Rgba8Unorm,
             usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let view = texture.create_view(&TextureViewDescriptor::default());
 
@@ -1583,6 +1597,7 @@ impl TestRenderer {
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
                 occlusion_query_set: None,
+                multiview_mask: None,
             });
             pass.set_pipeline(&self.render_pipeline);
             pass.set_bind_group(0, &render_bg, &[]);
@@ -1619,12 +1634,12 @@ impl TestRenderer {
         slice.map_async(MapMode::Read, |_| {});
         self.device
             .poll(wgpu::PollType::Wait {
-                submission_index: Some(sub_idx),
+                submission_index: sub_idx,
                 timeout: Some(std::time::Duration::from_secs(5)),
             })
             .unwrap();
 
-        let data = slice.get_mapped_range();
+        let data = slice.get_mapped_range().unwrap();
         let mut pixels = vec![[0u8; 4]; (width * height) as usize];
         for y in 0..height {
             let src_offset = (y * padded_row) as usize;
@@ -1750,6 +1765,7 @@ impl TestRenderer {
             format: TextureFormat::Rgba8Unorm,
             usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let view = target.create_view(&TextureViewDescriptor::default());
         let readback = self.device.create_buffer(&BufferDescriptor {
@@ -1779,6 +1795,7 @@ impl TestRenderer {
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
                 occlusion_query_set: None,
+                multiview_mask: None,
             });
             prim.draw(&pipeline, &mut pass);
         }
@@ -1803,11 +1820,11 @@ impl TestRenderer {
         slice.map_async(MapMode::Read, |_| {});
         self.device
             .poll(wgpu::PollType::Wait {
-                submission_index: Some(idx),
+                submission_index: idx,
                 timeout: Some(std::time::Duration::from_secs(5)),
             })
             .unwrap();
-        let data = slice.get_mapped_range();
+        let data = slice.get_mapped_range().unwrap();
         let px: Vec<[u8; 4]> = data.as_chunks::<4>().0.to_vec();
         drop(data);
         readback.unmap();
@@ -1845,6 +1862,7 @@ impl TestRenderer {
             format: TextureFormat::Rgba8Unorm,
             usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let view = target.create_view(&TextureViewDescriptor::default());
         let readback = self.device.create_buffer(&BufferDescriptor {
@@ -1880,6 +1898,7 @@ impl TestRenderer {
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
                 occlusion_query_set: None,
+                multiview_mask: None,
             });
             let sx = bounds.x.max(0.0) as u32;
             let sy = bounds.y.max(0.0) as u32;
@@ -1909,11 +1928,11 @@ impl TestRenderer {
         slice.map_async(MapMode::Read, |_| {});
         self.device
             .poll(wgpu::PollType::Wait {
-                submission_index: Some(idx),
+                submission_index: idx,
                 timeout: Some(std::time::Duration::from_secs(5)),
             })
             .unwrap();
-        let data = slice.get_mapped_range();
+        let data = slice.get_mapped_range().unwrap();
         let px: Vec<[u8; 4]> = data.as_chunks::<4>().0.to_vec();
         drop(data);
         readback.unmap();
@@ -1958,6 +1977,7 @@ impl TestRenderer {
             format: TextureFormat::Rgba8Unorm,
             usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let view = target.create_view(&TextureViewDescriptor::default());
         let readback = self.device.create_buffer(&BufferDescriptor {
@@ -1995,6 +2015,7 @@ impl TestRenderer {
                     depth_stencil_attachment: None,
                     timestamp_writes: None,
                     occlusion_query_set: None,
+                    multiview_mask: None,
                 });
                 let sx = (bounds.x * scale).max(0.0) as u32;
                 let sy = (bounds.y * scale).max(0.0) as u32;
@@ -2027,11 +2048,11 @@ impl TestRenderer {
             slice.map_async(MapMode::Read, |_| {});
             self.device
                 .poll(wgpu::PollType::Wait {
-                    submission_index: Some(idx),
+                    submission_index: idx,
                     timeout: Some(std::time::Duration::from_secs(5)),
                 })
                 .unwrap();
-            let data = slice.get_mapped_range();
+            let data = slice.get_mapped_range().unwrap();
             out.push(data.as_chunks::<4>().0.to_vec());
             drop(data);
             readback.unmap();
@@ -4296,6 +4317,33 @@ fn overflowing_tile_keeps_nearest_not_first() {
     );
 }
 
+#[test]
+fn gradient_reads_both_packed_distance_vectors() {
+    use crate::style::{MAX_STOPS, Stop, Transfer};
+
+    let renderer = shared_renderer();
+    let circle = Curve::circle([0.0, 0.0], 31.5);
+    let style = Style {
+        stops: (0..MAX_STOPS)
+            .map(|i| {
+                let bit = |n: usize| ((i >> n) & 1) as f32;
+                Stop::new(10.0 * i as f32, rgba(bit(0), bit(1), bit(2), 1.0))
+            })
+            .collect(),
+        pattern: None,
+        transfer: Transfer::Linear,
+    };
+    for tiled in [false, true] {
+        let pixels = renderer.render_opts(&[(&circle, &style)], 256, 256, 1.0, tiled);
+        for (i, stop) in style.stops.iter().enumerate() {
+            let x = 128 + 31 + 10 * i as u32;
+            let pixel = TestRenderer::pixel_at(&pixels, 256, x, 128);
+            let [r, g, b] = written_bytes(stop.start);
+            assert_eq!(pixel, [r, g, b, 255], "stop {i}, tiled={tiled}");
+        }
+    }
+}
+
 /// Transfer golden: a Gamma transfer warps the stop-blend parameter `t`,
 /// biasing a RED->BLUE falloff toward the near (red) stop versus the Linear
 /// identity, so the Gamma render deliberately differs from the untransformed
@@ -4823,6 +4871,7 @@ fn render_pipeline_frame(
         format: TextureFormat::Rgba8Unorm,
         usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let view = texture.create_view(&TextureViewDescriptor::default());
     let row_bytes = w * 4;
@@ -4852,6 +4901,7 @@ fn render_pipeline_frame(
             depth_stencil_attachment: None,
             timestamp_writes: None,
             occlusion_query_set: None,
+            multiview_mask: None,
         });
         // The first draw submits the deferred cull compute (production order).
         for p in prims {
@@ -4883,11 +4933,11 @@ fn render_pipeline_frame(
     readback.slice(..).map_async(MapMode::Read, |_| {});
     r.device
         .poll(PollType::Wait {
-            submission_index: Some(idx),
+            submission_index: idx,
             timeout: Some(std::time::Duration::from_secs(10)),
         })
         .unwrap();
-    let data = readback.slice(..).get_mapped_range();
+    let data = readback.slice(..).get_mapped_range().unwrap();
     let mut px = vec![[0u8; 4]; (w * h) as usize];
     for y in 0..h {
         let src = (y * padded_row) as usize;
@@ -4941,6 +4991,7 @@ fn pipeline_frame_bounded(
         format: TextureFormat::Rgba8Unorm,
         usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let view = texture.create_view(&TextureViewDescriptor::default());
     let row_bytes = w * 4;
@@ -4970,6 +5021,7 @@ fn pipeline_frame_bounded(
             depth_stencil_attachment: None,
             timestamp_writes: None,
             occlusion_query_set: None,
+            multiview_mask: None,
         });
         // The first draw submits the deferred cull compute (production order).
         for (p, bounds) in prims {
@@ -5006,11 +5058,11 @@ fn pipeline_frame_bounded(
     readback.slice(..).map_async(MapMode::Read, |_| {});
     r.device
         .poll(PollType::Wait {
-            submission_index: Some(idx),
+            submission_index: idx,
             timeout: Some(std::time::Duration::from_secs(10)),
         })
         .unwrap();
-    let data = readback.slice(..).get_mapped_range();
+    let data = readback.slice(..).get_mapped_range().unwrap();
     let mut px = vec![[0u8; 4]; (w * h) as usize];
     for y in 0..h {
         let src = (y * padded_row) as usize;

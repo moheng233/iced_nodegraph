@@ -147,7 +147,9 @@ fn apply_transfer(t: f32, kind: u32, param: f32) -> f32 {
 
 // Signed distance of stop `i` (distances are packed 4 per vec4).
 fn stop_dist_at(style: GpuStyle, i: u32) -> f32 {
-    return style.stop_dist[i / 4u][i % 4u];
+    // MoltenVK cannot dynamically index an array copied from a storage struct by value.
+    let packed = select(style.stop_dist[0], style.stop_dist[1], i >= 4u);
+    return packed[i % 4u];
 }
 
 // Largest active stop distance (outermost extent on the distance axis).
@@ -459,7 +461,8 @@ fn segment_total_arc(seg_idx: u32) -> f32 {
 // ============================================================================
 
 // total_arc: total arc-length of the contour (for normalizing u to 0..1)
-fn render_style(sdf: SdfResult, style: GpuStyle, draw: DrawData, total_arc: f32, is_closed: bool) -> vec4<f32> {
+fn render_style(sdf: SdfResult, style_idx: u32, draw: DrawData, total_arc: f32, is_closed: bool) -> vec4<f32> {
+    let style = styles[style_idx];
     // Antialiasing half-width, in world units. The contour SDF has |grad|=1 in
     // world space, so one screen pixel spans `1/(zoom*scale)` world units. We
     // derive the AA band analytically instead of with `fwidth(dist)`: the tile
@@ -500,7 +503,7 @@ fn render_style(sdf: SdfResult, style: GpuStyle, draw: DrawData, total_arc: f32,
     let c0 = mix(style.stop_start[0], style.stop_end[0], arc_t);
     var acc = vec4(c0.rgb * c0.a, c0.a);
     for (var i = 0u; i + 1u < style.stop_count; i++) {
-        let cj = mix(style.stop_start[i + 1u], style.stop_end[i + 1u], arc_t);
+        let cj = mix(styles[style_idx].stop_start[i + 1u], styles[style_idx].stop_end[i + 1u], arc_t);
         let pcj = vec4(cj.rgb * cj.a, cj.a);
         var lo = stop_dist_at(style, i);
         var hi = stop_dist_at(style, i + 1u);
@@ -698,12 +701,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             let raw_seg = coarse_slots[cbase + ci0 * 2u];
             let first_entry = coarse_slots[cbase + ci0 * 2u + 1u];
             let entry = draw_entries[first_entry];
-            let style = styles[entry.style_idx];
 
             // Check for tiling marker
             if (raw_seg & TILING_BIT) != 0u {
                 let sdf = sd_tiling(world_p, entry.tiling_type, entry.tiling_params);
-                let frag = render_style(sdf, style, draw, 0.0, false);
+                let frag = render_style(sdf, entry.style_idx, draw, 0.0, false);
                 acc = acc + frag * (1.0 - acc.a);
                 i++;
                 continue;
@@ -733,7 +735,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
                 i++;
             }
 
-            let frag = render_style(best_sdf, style, draw, segment_total_arc(best_seg), (entry.flags & FLAG_CLOSED) != 0u);
+            let frag = render_style(best_sdf, entry.style_idx, draw, segment_total_arc(best_seg), (entry.flags & FLAG_CLOSED) != 0u);
             acc = acc + frag * (1.0 - acc.a);
         }
     } else {
@@ -743,10 +745,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         for (var i = start; i < end; i++) {
             if acc.a >= 0.999 { break; }
             let entry = draw_entries[i];
-            let style = styles[entry.style_idx];
             if entry.entry_type == ENTRY_TILING {
                 let sdf = sd_tiling(world_p, entry.tiling_type, entry.tiling_params);
-                let frag = render_style(sdf, style, draw, 0.0, false);
+                let frag = render_style(sdf, entry.style_idx, draw, 0.0, false);
                 acc = acc + frag * (1.0 - acc.a);
             } else {
                 let lp = world_p - entry.translate;
@@ -767,7 +768,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
                         best_seg = seg_idx;
                     }
                 }
-                let frag = render_style(best_sdf, style, draw, segment_total_arc(best_seg), (entry.flags & FLAG_CLOSED) != 0u);
+                let frag = render_style(best_sdf, entry.style_idx, draw, segment_total_arc(best_seg), (entry.flags & FLAG_CLOSED) != 0u);
                 acc = acc + frag * (1.0 - acc.a);
             }
         }

@@ -58,6 +58,9 @@ allow-wildcard-paths = true
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
-# Only the public registry is allowed. The in-tree crates are path
-# dependencies, which are not registry/git sources and need no entry here.
+required-git-spec = "rev"
+allow-git = [
+    "https://github.com/moheng233/cryoglyph.git",
+    "https://github.com/moheng233/iced.git",
+]
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]

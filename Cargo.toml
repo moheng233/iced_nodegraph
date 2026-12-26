@@ -78,5 +78,9 @@ console_error_panic_hook = "0.1"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 
+[patch.crates-io]
+cryoglyph = { git = "https://github.com/moheng233/cryoglyph.git", rev = "e3b136ff04da087c26626ff4e6f59770f0a9ea9f" }
+iced_wgpu = { git = "https://github.com/moheng233/iced.git", rev = "b1d893cc0f01ce505b86b8531df4e5fd20a23793" }
+
 [profile.dev]
 opt-level = 1
